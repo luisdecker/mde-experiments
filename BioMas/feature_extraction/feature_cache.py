@@ -1,7 +1,11 @@
 "Cache features from images"
 
 from pathlib import Path
+
 import torch
+import pandas as pd
+from transformers.image_utils import load_image
+
 from .cache_utils import build_cache_path
 
 
@@ -56,3 +60,44 @@ class CacheManager:
         if img_cached:
             self.cached.add(image_path)
         return img_cached
+
+
+class CSIROCacheManager:
+    """Manages cache operations for CSIRO dataset"""
+
+    def __init__(self, dataset_root, cache_manager):
+        "Manages cache operations for CSIRO dataset"
+
+        self.dataset_root = dataset_root
+        self.cache_manager = cache_manager
+
+    def augment_and_cache_split(
+        self, split_file_path, new_split_file_path, augmentations, n_augmentations=5
+    ):
+        """Caches all images in a split alongside `n_augmentations` random
+        augmentations"""
+
+        split_file = pd.read_csv(split_file_path)
+
+        new_entries = []
+        for _, item in split_file.iterrows():
+            image_path = item.image_path
+            image = load_image(str(Path(self.dataset_root, image_path)))
+            p = Path(image_path)
+            image_name, image_ext = p.stem, p.suffix.lstrip(".")
+
+            # Cache original image
+            self.cache_manager.get_features(image, image_path)
+
+            # Generate `n_augmentations` and cache
+            generated_entries = {}
+            for i in range(n_augmentations):
+                augmented_image = augmentations(image)
+                augmented_image_name = f"{image_name}_augmented_{i}.{image_ext}"
+                self.cache_manager.get_features(augmented_image, augmented_image_name)
+                new_entry = item.copy()
+                new_entry.image_path = augmented_image_name
+                new_entries.append(new_entry)
+        # Insert augmented labels in split file
+        new_split_file = pd.concat([split_file, pd.DataFrame(new_entries)])
+        new_split_file.to_csv(new_split_file_path, index=False)
